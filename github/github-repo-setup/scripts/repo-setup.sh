@@ -14,6 +14,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEMPLATES="$HERE/../templates"
 RULESET_NAME="main-protection"
 ACTIONS_APP_ID=15368 # GitHub Actions: required checks must come from Actions, not another app
+POLICY_API_VERSION="2026-03-10" # the Actions policy endpoints need this REST API version
 LABEL="needs-captain"
 EMERGENCY_TITLE="Emergency: main protection disabled"
 
@@ -99,6 +100,58 @@ desired_repo_settings() {
   }'
 }
 
+# ---------- Actions policy (public repos) ----------
+
+# GitHub blocks pull_request_target in public repos unless an Actions event policy allows it, so
+# without this policy pr-review.yml ends in startup_failure.
+
+policy_api() { gh api -H "X-GitHub-Api-Version: $POLICY_API_VERSION" "$@"; }
+
+# The parts of a policy that decide what it allows, in an order-independent form.
+normalize_policy() {
+  jq -S '{enforcement,
+    conditions: (.conditions | .workflow_path |= (if . then map_values(sort) else . end)),
+    rules: (.rules // [] | map(.parameters.allowed_events |= (if . then sort else . end)) | sort_by(.type))}'
+}
+
+# Prints "present" (this repo has an equivalent policy, under any name), "missing", or
+# "conflict <policy>" (one with our name allows something else). On a failed call it prints
+# GitHub's response and returns 1.
+policy_state() {
+  local ids id live got want name state=missing
+  want=$(normalize_policy <"$TEMPLATES/actions-policy.json") || return 1
+  name=$(jq -r .name "$TEMPLATES/actions-policy.json") || return 1
+  ids=$(policy_api --paginate "repos/$repo/actions/policies?per_page=100&has_parents=false" --jq '.policies[].id') \
+    || { echo "$ids"; return 1; }
+  for id in $ids; do
+    # the list leaves out conditions and rules
+    live=$(policy_api "repos/$repo/actions/policies/$id") || { echo "$live"; return 1; }
+    got=$(normalize_policy <<<"$live") || { echo "$live"; return 1; }
+    if [[ "$got" == "$want" ]]; then
+      state=present
+    elif [[ "$(jq -r .name <<<"$live")" == "$name" ]]; then
+      echo "conflict $(jq -c '{id, name, enforcement, conditions, rules}' <<<"$live")"
+      return 0
+    fi
+  done
+  echo "$state"
+}
+
+apply_policy() {
+  local state out
+  state=$(policy_state) || { echo "cannot read Actions policies: $state" >&2; return 1; }
+  case "$state" in
+    present) ;;
+    missing)
+      out=$(policy_api -X POST "repos/$repo/actions/policies" --input - <"$TEMPLATES/actions-policy.json") \
+        || { echo "cannot create the Actions policy: $out" >&2; return 1; } ;;
+    *)
+      echo "an Actions policy with our name has other content, not overwritten: ${state#conflict }" >&2
+      return 1 ;;
+  esac
+  echo "ok   Actions policy: pr-review.yml may run on pull_request_target"
+}
+
 # ---------- apply ----------
 
 apply_settings() {
@@ -128,6 +181,7 @@ apply_settings() {
       && echo "ok   secret scanning + push protection" || failed+=("secret scanning")
     gh api -X PUT "repos/$repo/private-vulnerability-reporting" >/dev/null \
       && echo "ok   private vulnerability reporting" || failed+=("private vulnerability reporting")
+    apply_policy || failed+=("Actions policy for pr-review")
   else
     echo "skip secret scanning: not available for private repos on this plan (gitleaks in CI covers it)"
   fi
@@ -192,6 +246,18 @@ audit() {
     || drift+=("SHA pinning policy off")
 
   gh api "repos/$repo/labels/$LABEL" >/dev/null 2>&1 || drift+=("label $LABEL missing")
+
+  local vis; vis=$(gh api "repos/$repo" --jq .visibility)
+  if [[ "$vis" == "public" ]]; then
+    local state
+    if ! state=$(policy_state); then
+      drift+=("cannot read Actions policies: $state")
+    elif [[ "$state" == "missing" ]]; then
+      drift+=("Actions policy for pr-review missing (run apply)")
+    elif [[ "$state" != "present" ]]; then
+      drift+=("Actions policy with our name differs: ${state#conflict }")
+    fi
+  fi
 
   if [[ "$lvl" == "enforced" ]]; then
     local policies repo_secrets

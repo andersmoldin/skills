@@ -58,7 +58,7 @@ Each step ends when its check passes.
 
    Templates say `main`: use the repo's default branch instead wherever they name a branch. Every `uses:` is pinned to a full commit SHA with the version in a comment. Done when `actionlint` passes locally (`docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint` or the binary) and the branch is pushed.
 4. **First PR.** Open it as the author app (see `github-pr-author`). Its title is `chore: protect main`. Done when every job in `guard.yml` and `ci.yml` has reported on it. The protection does not exist yet, so the captain reviews and merges this one by hand.
-5. **Settings.** `SETUP apply OWNER/REPO --checks ci,pr-title,gitleaks,actionlint`, adding `--beta` for repos with a beta channel. It sets merge options, Actions permissions, security features, labels, the `pr-review` environment and the ruleset, and reports anything it could not set. Done when `SETUP audit OWNER/REPO --checks …` exits 0.
+5. **Settings.** `SETUP apply OWNER/REPO --checks ci,pr-title,gitleaks,actionlint`, adding `--beta` for repos with a beta channel. It sets merge options, Actions permissions, security features (on public repos also the Actions policy that lets `pr-review.yml` run), labels, the `pr-review` environment and the ruleset, and reports anything it could not set. Done when `SETUP audit OWNER/REPO --checks …` exits 0.
 6. **Observe week.** Set the variable `PR_REVIEW_MODE` to `observe` in the `pr-review` environment. The reviewer comments *would approve* instead of approving, and the captain approves (and on advisory repos merges). After a week of PRs where its verdicts matched the captain's, the captain sets it to `enforce`; on advisory repos the review app then merges what it approves.
 
 ## Audit and adjust
