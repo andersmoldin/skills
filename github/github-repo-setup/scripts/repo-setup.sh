@@ -61,6 +61,9 @@ level_cmd() {
   [[ "$lvl" != "advisory" ]] || advisory_notice
 }
 
+# Callers assign this on its own line, so a failed read stops the script instead of passing for "not public".
+visibility() { gh api "repos/$repo" --jq .visibility || die "cannot read $repo"; }
+
 default_branch() { gh api "repos/$repo" --jq .default_branch; }
 
 ruleset_id() {
@@ -157,6 +160,7 @@ apply_policy() {
 apply_settings() {
   local lvl; lvl=$(level)
   echo "level: $lvl"
+  local vis; vis=$(visibility)
   local failed=()
 
   desired_repo_settings "$lvl" | gh api -X PATCH "repos/$repo" --input - >/dev/null \
@@ -175,7 +179,7 @@ apply_settings() {
   gh api -X PUT "repos/$repo/automated-security-fixes" >/dev/null \
     && echo "ok   Dependabot security updates" || failed+=("Dependabot security updates")
 
-  if [[ "$(gh api "repos/$repo" --jq .visibility)" == "public" ]]; then
+  if [[ "$vis" == "public" ]]; then
     jq -n '{security_and_analysis: {secret_scanning: {status: "enabled"}, secret_scanning_push_protection: {status: "enabled"}}}' \
       | gh api -X PATCH "repos/$repo" --input - >/dev/null \
       && echo "ok   secret scanning + push protection" || failed+=("secret scanning")
@@ -247,7 +251,7 @@ audit() {
 
   gh api "repos/$repo/labels/$LABEL" >/dev/null 2>&1 || drift+=("label $LABEL missing")
 
-  local vis; vis=$(gh api "repos/$repo" --jq .visibility)
+  local vis; vis=$(visibility)
   if [[ "$vis" == "public" ]]; then
     local state
     if ! state=$(policy_state); then
@@ -260,10 +264,10 @@ audit() {
   fi
 
   if [[ "$lvl" == "enforced" ]]; then
-    local policies repo_secrets
-    policies=$(gh api "repos/$repo/environments/pr-review/deployment-branch-policies" \
+    local branch_policies repo_secrets
+    branch_policies=$(gh api "repos/$repo/environments/pr-review/deployment-branch-policies" \
       --jq '[.branch_policies[].name] | sort | join(",")' 2>/dev/null || echo "missing")
-    [[ "$policies" == "$(default_branch)" ]] || drift+=("pr-review environment branches: $policies (want only the default branch)")
+    [[ "$branch_policies" == "$(default_branch)" ]] || drift+=("pr-review environment branches: $branch_policies (want only the default branch)")
     repo_secrets=$(gh api "repos/$repo/actions/secrets" --jq '.secrets[].name')
     for s in PR_REVIEW_APP_PRIVATE_KEY CLAUDE_CODE_OAUTH_TOKEN; do
       grep -qx "$s" <<<"$repo_secrets" && drift+=("$s is a REPO secret: any branch workflow can read it; delete it, keep only the environment copy")

@@ -69,6 +69,9 @@ class RepoSetup(unittest.TestCase):
         return subprocess.run(["bash", str(SCRIPT), command, REPO, "--checks", "ci,pr-title"],
                               env=self.gh.env, capture_output=True, text=True)
 
+    def policy_calls(self) -> list[list[str]]:
+        return [c for c in self.gh.calls() if any("actions/policies" in a for a in c)]
+
 
 class ApplyActionsPolicy(RepoSetup):
     def test_a_public_repo_without_the_policy_gets_it(self):
@@ -94,8 +97,7 @@ class ApplyActionsPolicy(RepoSetup):
                 self.assertIn("has other content, not overwritten", result.stderr)
                 self.assertIn(json.dumps(change, separators=(",", ":"))[1:-1], result.stderr)
                 self.assertIn("FAILED: Actions policy for pr-review", result.stderr)
-                writes = [c for c in self.gh.calls() if any("actions/policies" in a for a in c) and "-X" in c]
-                self.assertEqual(writes, [])
+                self.assertEqual([c for c in self.policy_calls() if "-X" in c], [])
 
     def test_a_failed_call_shows_githubs_response_and_the_rest_is_still_applied(self):
         refusal = {"status": 422, "body": {"message": "Validation failed", "errors": ["no such event"]}}
@@ -110,6 +112,16 @@ class ApplyActionsPolicy(RepoSetup):
                 self.assertIn("ok   ruleset created", result.stdout)
                 self.assertEqual(len(self.gh.bodies(CREATE_POLICY)), creates)
 
+    def test_an_unreadable_visibility_stops_before_anything_is_changed(self):
+        scenario = public_repo()
+        readable = scenario["api"][f"GET repos/{REPO}"]
+        # level reads it first; the next read fails
+        scenario["api"][f"GET repos/{REPO}"] = [readable, {"status": 502, "body": {"message": "Bad Gateway"}}]
+        result = self.run_script("apply", scenario)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Bad Gateway", result.stderr)
+        self.assertEqual([c for c in self.gh.calls() if "-X" in c], [])
+
     def test_private_and_internal_repos_get_no_policy(self):
         for visibility in ("private", "internal"):
             with self.subTest(visibility=visibility):
@@ -117,7 +129,7 @@ class ApplyActionsPolicy(RepoSetup):
                 scenario["api"][f"GET repos/{REPO}"]["body"]["visibility"] = visibility
                 result = self.run_script("apply", scenario)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual([c for c in self.gh.calls() if any("actions/policies" in a for a in c)], [])
+                self.assertEqual(self.policy_calls(), [])
 
 
 class PublicAudit(RepoSetup):
