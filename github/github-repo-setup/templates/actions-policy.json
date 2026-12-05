@@ -1,5 +1,5 @@
 {
-  "name": "pr-review: tillåt pull_request_target",
+  "name": "pr-review: allow pull_request_target",
   "enforcement": "active",
   "conditions": {
     "workflow_path": {

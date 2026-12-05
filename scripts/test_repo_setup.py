@@ -35,7 +35,7 @@ LIST_POLICIES = f"GET repos/{REPO}/actions/policies?per_page=100&has_parents=fal
 CREATE_POLICY = f"POST repos/{REPO}/actions/policies"
 # The body the captain created by hand, as GitHub accepted it.
 POLICY = {
-    "name": "pr-review: tillåt pull_request_target",
+    "name": "pr-review: allow pull_request_target",
     "enforcement": "active",
     "conditions": {"workflow_path": {"include": [".github/workflows/pr-review.yml"], "exclude": []}},
     "rules": [{"type": "restrict_action_events",
