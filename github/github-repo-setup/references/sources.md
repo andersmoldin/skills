@@ -31,5 +31,6 @@ Sources:
 | `SECURITY.md`, private vulnerability reporting | People know how to report a hole privately | SC Security-Policy, GH |
 | License | Others know what they may do with the code | SC License |
 | Reviewer runs from `pull_request_target`, never executes PR code | Its key is unreachable from a PR branch | GH (`pull_request_target` guidance), [claude-code-action security](https://github.com/anthropics/claude-code-action/blob/main/docs/security.md) |
+| Public repos: an Actions policy lets `pr-review.yml` alone run on `pull_request_target` and `issue_comment` | GitHub blocks `pull_request_target` in public repos without one (`startup_failure`) | [changelog 2026-12-02](https://github.blog/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/), [policies API](https://docs.github.com/en/rest/actions/policies) |
 
 Left out on purpose: two approvers, signed commits, fuzzing, SBOM, signed releases. Add signed releases in the release variant if others install the artifacts.

@@ -14,6 +14,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEMPLATES="$HERE/../templates"
 RULESET_NAME="main-protection"
 ACTIONS_APP_ID=15368 # GitHub Actions: required checks must come from Actions, not another app
+POLICY_API_VERSION="2026-03-10" # the Actions policy endpoints need this REST API version
 LABEL="needs-captain"
 EMERGENCY_TITLE="Emergency: main protection disabled"
 
@@ -60,6 +61,9 @@ level_cmd() {
   [[ "$lvl" != "advisory" ]] || advisory_notice
 }
 
+# Callers assign this on its own line, so a failed read stops the script instead of passing for "not public".
+visibility() { gh api "repos/$repo" --jq .visibility || die "cannot read $repo"; }
+
 default_branch() { gh api "repos/$repo" --jq .default_branch; }
 
 ruleset_id() {
@@ -99,11 +103,64 @@ desired_repo_settings() {
   }'
 }
 
+# ---------- Actions policy (public repos) ----------
+
+# GitHub blocks pull_request_target in public repos unless an Actions event policy allows it, so
+# without this policy pr-review.yml ends in startup_failure.
+
+policy_api() { gh api -H "X-GitHub-Api-Version: $POLICY_API_VERSION" "$@"; }
+
+# The parts of a policy that decide what it allows, in an order-independent form.
+normalize_policy() {
+  jq -S '{enforcement,
+    conditions: (.conditions | .workflow_path |= (if . then map_values(sort) else . end)),
+    rules: (.rules // [] | map(.parameters.allowed_events |= (if . then sort else . end)) | sort_by(.type))}'
+}
+
+# Prints "present" (this repo has an equivalent policy, under any name), "missing", or
+# "conflict <policy>" (one with our name allows something else). On a failed call it prints
+# GitHub's response and returns 1.
+policy_state() {
+  local ids id live got want name state=missing
+  want=$(normalize_policy <"$TEMPLATES/actions-policy.json") || return 1
+  name=$(jq -r .name "$TEMPLATES/actions-policy.json") || return 1
+  ids=$(policy_api --paginate "repos/$repo/actions/policies?per_page=100&has_parents=false" --jq '.policies[].id') \
+    || { echo "$ids"; return 1; }
+  for id in $ids; do
+    # the list leaves out conditions and rules
+    live=$(policy_api "repos/$repo/actions/policies/$id") || { echo "$live"; return 1; }
+    got=$(normalize_policy <<<"$live") || { echo "$live"; return 1; }
+    if [[ "$got" == "$want" ]]; then
+      state=present
+    elif [[ "$(jq -r .name <<<"$live")" == "$name" ]]; then
+      echo "conflict $(jq -c '{id, name, enforcement, conditions, rules}' <<<"$live")"
+      return 0
+    fi
+  done
+  echo "$state"
+}
+
+apply_policy() {
+  local state out
+  state=$(policy_state) || { echo "cannot read Actions policies: $state" >&2; return 1; }
+  case "$state" in
+    present) ;;
+    missing)
+      out=$(policy_api -X POST "repos/$repo/actions/policies" --input - <"$TEMPLATES/actions-policy.json") \
+        || { echo "cannot create the Actions policy: $out" >&2; return 1; } ;;
+    *)
+      echo "an Actions policy with our name has other content, not overwritten: ${state#conflict }" >&2
+      return 1 ;;
+  esac
+  echo "ok   Actions policy: pr-review.yml may run on pull_request_target"
+}
+
 # ---------- apply ----------
 
 apply_settings() {
   local lvl; lvl=$(level)
   echo "level: $lvl"
+  local vis; vis=$(visibility)
   local failed=()
 
   desired_repo_settings "$lvl" | gh api -X PATCH "repos/$repo" --input - >/dev/null \
@@ -122,12 +179,13 @@ apply_settings() {
   gh api -X PUT "repos/$repo/automated-security-fixes" >/dev/null \
     && echo "ok   Dependabot security updates" || failed+=("Dependabot security updates")
 
-  if [[ "$(gh api "repos/$repo" --jq .visibility)" == "public" ]]; then
+  if [[ "$vis" == "public" ]]; then
     jq -n '{security_and_analysis: {secret_scanning: {status: "enabled"}, secret_scanning_push_protection: {status: "enabled"}}}' \
       | gh api -X PATCH "repos/$repo" --input - >/dev/null \
       && echo "ok   secret scanning + push protection" || failed+=("secret scanning")
     gh api -X PUT "repos/$repo/private-vulnerability-reporting" >/dev/null \
       && echo "ok   private vulnerability reporting" || failed+=("private vulnerability reporting")
+    apply_policy || failed+=("Actions policy for pr-review")
   else
     echo "skip secret scanning: not available for private repos on this plan (gitleaks in CI covers it)"
   fi
@@ -193,11 +251,23 @@ audit() {
 
   gh api "repos/$repo/labels/$LABEL" >/dev/null 2>&1 || drift+=("label $LABEL missing")
 
+  local vis; vis=$(visibility)
+  if [[ "$vis" == "public" ]]; then
+    local state
+    if ! state=$(policy_state); then
+      drift+=("cannot read Actions policies: $state")
+    elif [[ "$state" == "missing" ]]; then
+      drift+=("Actions policy for pr-review missing (run apply)")
+    elif [[ "$state" != "present" ]]; then
+      drift+=("Actions policy with our name differs: ${state#conflict }")
+    fi
+  fi
+
   if [[ "$lvl" == "enforced" ]]; then
-    local policies repo_secrets
-    policies=$(gh api "repos/$repo/environments/pr-review/deployment-branch-policies" \
+    local branch_policies repo_secrets
+    branch_policies=$(gh api "repos/$repo/environments/pr-review/deployment-branch-policies" \
       --jq '[.branch_policies[].name] | sort | join(",")' 2>/dev/null || echo "missing")
-    [[ "$policies" == "$(default_branch)" ]] || drift+=("pr-review environment branches: $policies (want only the default branch)")
+    [[ "$branch_policies" == "$(default_branch)" ]] || drift+=("pr-review environment branches: $branch_policies (want only the default branch)")
     repo_secrets=$(gh api "repos/$repo/actions/secrets" --jq '.secrets[].name')
     for s in PR_REVIEW_APP_PRIVATE_KEY CLAUDE_CODE_OAUTH_TOKEN; do
       grep -qx "$s" <<<"$repo_secrets" && drift+=("$s is a REPO secret: any branch workflow can read it; delete it, keep only the environment copy")
