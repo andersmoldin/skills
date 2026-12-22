@@ -63,7 +63,7 @@ Each step ends when its check passes.
 
 ## Audit and adjust
 
-`SETUP audit OWNER/REPO --checks …` compares live settings, ruleset and files with this skill and exits non-zero on any drift, listing each item. On an advisory repo it also prints `main not protected (advisory)` and still exits 0 when nothing else drifts. For a repo that is already set up, that line is the reminder: do not put the three paths of step 1 to the captain again. Fix drift by rerunning `apply` for settings, and by a PR for files: a file that differs from its template is either a deliberate local change (record why in the PR that made it) or stale (update it from the template).
+`SETUP audit OWNER/REPO --checks …` compares live settings, ruleset and files with this skill and exits non-zero on any drift, listing each item. On an advisory repo it also prints `main not protected (advisory)` and still exits 0 when nothing else drifts. For a repo that is already set up, that line is the reminder: do not put the three paths of step 1 to the captain again. Fix drift by rerunning `apply` for settings (except an Actions policy with our name and other content, which `apply` refuses to overwrite: the captain deletes or renames it on GitHub, then `apply` is rerun), and by a PR for files: a file that differs from its template is either a deliberate local change (record why in the PR that made it) or stale (update it from the template).
 
 ## Variants
 

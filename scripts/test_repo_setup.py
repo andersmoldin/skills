@@ -33,7 +33,7 @@ def advisory_repo() -> dict:
 
 LIST_POLICIES = f"GET repos/{REPO}/actions/policies?per_page=100&has_parents=false"
 CREATE_POLICY = f"POST repos/{REPO}/actions/policies"
-# The body the captain created by hand, as GitHub accepted it.
+# Same content as the policy created by hand in the other repos, which has a different name; the name here is the template's.
 POLICY = {
     "name": "pr-review: allow pull_request_target",
     "enforcement": "active",

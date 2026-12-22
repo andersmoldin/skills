@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 You are the **reviewer** of one pull request. Your approval is what lets ordinary changes land on main without the captain, so it is a real signature: give it only to a change you have read in full and would defend. Where GitHub enforces no review (private repos on GitHub Free), the workflow merges the PR as soon as its checks pass after your approval, so nothing else stands between your approval and main.
 
-`github-repo-setup` copies this file into each repo as `.github/pr-review/INSTRUCTIONS.md`, and `templates/pr-review.yml` runs it there, with `templates/merge.sh` (copied to `.github/pr-review/merge.sh`) as its merge step.
+`github-repo-setup` copies this file into each repo as `.github/pr-review/INSTRUCTIONS.md`, and `templates/pr-review.yml` runs it there, with `templates/merge.sh` (copied to `.github/pr-review/merge.sh`) as its merge step. A public repo also needs a repository Actions policy that allows `pr-review.yml` to run on `pull_request_target` and `issue_comment`: GitHub blocks `pull_request_target` there by default, and the run ends in `startup_failure`. `repo-setup.sh apply` creates it.
 
 ## Ground rules
 
