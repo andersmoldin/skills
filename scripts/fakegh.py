@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A stand-in for the gh CLI, so tests can run the repo's shell scripts without GitHub.
 
-FakeGh(scenario) writes a `gh` executable into a temporary bin directory. Every call is logged; the
-answer comes from the scenario:
+FakeGh(scenario) writes a `gh` executable into a temporary bin directory. Every call is logged, with
+the request body when it is piped in (--input -); the answer comes from the scenario:
 
     {"api": {"GET repos/o/r/pulls/7": response, "GET repos/o/r/contents/*": response, ...},
      "checks": response, "merge": response}
@@ -28,6 +28,8 @@ class FakeGh:
         self.scenario.write_text(json.dumps(scenario), encoding="utf-8")
         self.log = self.dir / "calls.jsonl"
         self.log.touch()
+        self.inputs = self.dir / "inputs.jsonl"
+        self.inputs.touch()
         bin_dir = self.dir / "bin"
         bin_dir.mkdir()
         gh = bin_dir / "gh"
@@ -43,6 +45,11 @@ class FakeGh:
 
     def calls(self) -> list[list[str]]:
         return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def bodies(self, key: str) -> list:
+        """The JSON bodies piped into calls with this "METHOD path" key, in call order."""
+        lines = self.inputs.read_text(encoding="utf-8").splitlines()
+        return [entry["body"] for entry in map(json.loads, lines) if entry["key"] == key]
 
 
 def respond(key: str, response, state_dir: pathlib.Path, jq: str | None) -> int:
@@ -98,6 +105,9 @@ def main() -> int:
                 path = a
                 break
         key = f"{method} {(path or '').lstrip('/')}"
+        if option(args, "--input") == "-":
+            with open(state / "inputs.jsonl", "a", encoding="utf-8") as inputs:
+                inputs.write(json.dumps({"key": key, "body": json.load(sys.stdin)}) + "\n")
         api = scenario.get("api", {})
         if key in api:
             return respond(key, api[key], state, jq)
