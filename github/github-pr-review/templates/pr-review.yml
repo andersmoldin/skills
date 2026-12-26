@@ -97,6 +97,15 @@ jobs:
           path: pr-head
           persist-credentials: false
 
+      # Claude Code loads these from any directory the reviewer opens a file in, so a PR could
+      # plant rules the reviewer then follows. The action restores them from the default branch
+      # only at the workspace root, not under pr-head/. The PR's version stays readable in the diff.
+      - name: Remove instruction files from the PR head
+        if: steps.pr.outputs.same_repo == 'true'
+        run: |
+          find pr-head \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name AGENTS.md -o -name .claude \) \
+            -print -prune -exec rm -rf {} +
+
       - uses: anthropics/claude-code-action@eb56b6666facdbd501035f4a0269d8caee2e7a8b # v1.0.289
         if: steps.pr.outputs.same_repo == 'true'
         with:
